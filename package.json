@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --test tests",
     "lint": "eslint src/rules.js src/rulesets src/Structures src/Shard tests",
-    "sequelize": "\"node_modules/.bin/sequelize\""
+    "sequelize": "node node_modules/sequelize-cli/lib/sequelize"
   },
   "author": "",
   "license": "ISC",

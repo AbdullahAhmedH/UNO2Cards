@@ -10,7 +10,6 @@ module.exports = class HelpCommand extends BaseCommand {
 
     return `:spades: **__Playing Cards Commands__** :hearts:\n
 **${prefix} HELP** - Shows this message!
-**${prefix} SUPPORT** - Gets a link to my support guild!
 **${prefix} JOIN** - Joins (or creates) a game in the current channel!
 **${prefix} QUIT** - Quits the game! Party pooper.
 **${prefix} START** - Starts the game! Can only be used by the player who joined first.

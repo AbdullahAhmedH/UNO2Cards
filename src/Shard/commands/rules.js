@@ -10,9 +10,7 @@ module.exports = class RulesCommand extends BaseCommand {
     let game = this.games[msg.channel.id];
     if (game) {
       if (words.length === 0) {
-        return game.serializeRules()
-          + `\nActive ruleset: **${game.ruleset.name}** (\`${game.ruleset.id}\`). `
-          + `Use \`${this.client.prefix} rulesets\` to see all available rulesets.`;
+        return game.serializeRules();
       } else if (words.length === 1) {
         return game.serializeRule(words[0]);
       } else {
