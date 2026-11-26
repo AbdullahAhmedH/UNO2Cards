@@ -103,12 +103,6 @@ class Client extends Dysnomia.Client {
     return obj;
   }
 
-  wsEvent(code, data) {
-    if (this.sender) {
-      this.sender.send('emitToWebsocket', { code, data, });
-    }
-  }
-
   awaitQuery(channelId, userId, message) {
     return new Promise((res, rej) => {
       if (!queryCache[channelId]) {queryCache[channelId] = {};}
@@ -227,9 +221,19 @@ async function executeQueue(msg) {
   }
 }
 
+async function sendChannelMessage(channel, res) {
+  if (!res) {return;}
+  if (typeof res === 'object' && res.files) {
+    const { files, ...content } = res;
+    return await channel.createMessage(content, files);
+  }
+  return await channel.createMessage(res);
+}
+
 async function executeCommand(msg) {
-  if (msg.content.toLowerCase().startsWith(prefix)) {
-    let segments = msg.content.substring(prefix.length).trim().split('&&');
+  const lower = msg.content.toLowerCase();
+  if (lower === prefix || (lower.startsWith(prefix) && /^\s/.test(lower.slice(prefix.length)))) {
+    const segments = msg.content.substring(prefix.length).trim().split('&&');
     if (segments.length > 2) {
       return await msg.channel.createMessage('Sorry, you can only execute up to **two** commands with a single message!');
     }
@@ -237,21 +241,14 @@ async function executeCommand(msg) {
       segments[1] = segments[1].trim().substring(prefix.length);
     }
     for (const text of segments) {
-      let words = text.trim().split(/\s+/);
-      let name = words.shift().toLowerCase().replace(/\!+/, '!');
-      if (client.getCommand(name)) {
-        let res = await client.getCommand(name).execute(msg, words, text.trim().substring(name.length));
+      const words = text.trim().split(/\s+/).filter(Boolean);
+      const name = (words.shift() || '').toLowerCase();
+      if (name && client.getCommand(name)) {
+        const res = await client.getCommand(name).execute(msg, words, text.trim().substring(name.length));
         if (res) {
-          await msg.channel.createMessage(res);
+          await sendChannelMessage(msg.channel, res);
         }
       }
-    }
-  }
-
-  if (msg.content.match(/u+n+o+\!+$/i)) {
-    let res = await client.getCommand('uno').execute(msg);
-    if (res) {
-      await msg.channel.createMessage(res);
     }
   }
 }
@@ -327,6 +324,7 @@ process.on('message', async msg => {
         }
       }
       client.sender.send(eventKey, {});
+      break;
     }
     case 'stats': {
       const memory = process.memoryUsage();
@@ -336,35 +334,6 @@ process.on('message', async msg => {
         guilds: client.guilds.size,
         games: Object.keys(client.games).length,
       }));
-      break;
-    }
-    case 'games': {
-      client.sender.send(eventKey, JSON.stringify(
-        Object.values(client.games)
-          .filter(g => g.players[data.userId])
-          .map(g => ({ channelId: g.channel.id, channelName: g.channel.name, }))
-      ));
-      break;
-    }
-    case 'hand': {
-      let game = client.games[data.channelId];
-      let response = {
-        applicable: false,
-        ok: true,
-        hand: [],
-      };
-      if (game) {
-        response.applicable = true;
-        let player = game.players[data.userId];
-        if (player) {
-          player.sortHand();
-          response.hand = player.hand;
-        } else {
-          response.ok = false;
-          response.error = 'You aren\'t part of this game.';
-        }
-      }
-      client.sender.send(eventKey, JSON.stringify(response));
       break;
     }
     }

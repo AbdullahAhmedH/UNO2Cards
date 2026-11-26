@@ -6,26 +6,21 @@ module.exports = class HelpCommand extends BaseCommand {
   }
 
   execute() {
-    const prefix = this.client.prefix;
+    const prefix = this.client.prefix.toUpperCase();
 
-    let out = `:sparkles: **__UNO Commands__** :sparkles:\n
-**${prefix.toUpperCase()} HELP** - Shows this message!
-**${prefix.toUpperCase()} SUPPORT** - Gets a link to my support guild!
-**${prefix.toUpperCase()} JOIN** - Joins (or creates) a game in the current channel!
-**${prefix.toUpperCase()} QUIT** - Quits the game! Party pooper.
-**${prefix.toUpperCase()} START** - Starts the game! Can only be used by the player who joined first.
-**${prefix.toUpperCase()} TABLE** - Shows everyone at the table.
-**${prefix.toUpperCase()} PLAY <colour> <value>** - Plays a card! Colours and values are interchangeable.
-**${prefix.toUpperCase()} PICKUP** - Picks up a card!
-**${prefix.toUpperCase()} CALLOUT** - Calls a player out for only having one card left!
-**${prefix.toUpperCase()} HAND** - Checks your hand!
-**${prefix.toUpperCase()} RULES** - Checks or sets the game rules!
-**${prefix.toUpperCase()}!** - Let everyone know that you only have one card left!
+    return `:spades: **__Playing Cards Commands__** :hearts:\n
+**${prefix} HELP** - Shows this message!
+**${prefix} SUPPORT** - Gets a link to my support guild!
+**${prefix} JOIN** - Joins (or creates) a game in the current channel!
+**${prefix} QUIT** - Quits the game! Party pooper.
+**${prefix} START** - Starts the game! Can only be used by the player who joined first.
+**${prefix} TABLE** - Shows everyone at the table.
+**${prefix} PLAY <suit> <rank>** - Plays a card (e.g. \`${this.client.prefix} play spades ace\`, \`${this.client.prefix} play as\`).
+**${prefix} PICKUP** - Picks up a card!
+**${prefix} HAND** - Checks your hand!
+**${prefix} RULESET [name]** - Lists available rulesets or selects one before the game starts!
+**${prefix} RULES** - Checks or sets the game rules!
 
-You can execute up to two commands in a single message by separating them with \`&&\`!
-
-Privacy Policy: <https://github.com/Ratismal/UNO/blob/master/privacy.md>`;
-
-    return out;
+You can execute up to two commands in a single message by separating them with \`&&\`!`;
   }
 };

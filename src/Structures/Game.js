@@ -1,6 +1,8 @@
+const fs = require('fs');
+const moment = require('moment');
 const Player = require('./Player');
 const Card = require('./Card');
-const moment = require('moment');
+const { getRuleset, resolveRulesetId, getDeckSize, } = require('../rulesets');
 
 module.exports = class Game {
   constructor(client, channel) {
@@ -22,7 +24,7 @@ module.exports = class Game {
   }
 
   async init() {
-    let channel = await this.client.db.channel.findByPk(this.channel.id);
+    const channel = await this.client.db.channel.findByPk(this.channel.id);
     if (channel && channel.rules) {
       this.rules = {
         ...this.client.ruleset,
@@ -31,13 +33,42 @@ module.exports = class Game {
     }
   }
 
+  get ruleset() {
+    return getRuleset(this.rules.RULESET);
+  }
+
+  getCardEffect(card) {
+    if (!card) {return null;}
+    return this.ruleset.effects[card.id] || null;
+  }
+
+  isWildRank(rank) {
+    const effect = this.ruleset.effects[rank];
+    return Boolean(effect && (effect.type === 'wild' || effect.type === 'wild_draw'));
+  }
+
+  isWildCard(card) {
+    if (!card) {return false;}
+    return card.id === 'JOKER' || this.isWildRank(card.id);
+  }
+
+  canPlay(card) {
+    const top = this.flipped;
+    if (!top || !top.effectiveSuit) {return true;}
+    if (this.isWildCard(card)) {return true;}
+    if (card.id === top.id) {return true;}
+    if (card.suit && card.suit === top.effectiveSuit) {return true;}
+    return false;
+  }
+
   static async deserialize(obj, client) {
-    let channel = client.getChannel(obj.channel);
+    const channel = client.getChannel(obj.channel);
     if (!channel) {return null;}
-    let game = new Game(client, channel);
+    const game = new Game(client, channel);
     for (const id in obj.players) {
-      if (obj.players[id])
-      {game.players[id] = await Player.deserialize(obj.players[id], game);}
+      if (obj.players[id]) {
+        game.players[id] = await Player.deserialize(obj.players[id], game);
+      }
     }
     game.queue = obj.queue.map(p => game.players[p]);
     game.deck = obj.deck.map(c => Card.deserialize(c));
@@ -46,25 +77,20 @@ module.exports = class Game {
     game.dropped = obj.dropped.map(p => game.players[p]);
     game.started = obj.started;
     game.confirm = obj.confirm;
-    game.lastChange = Date.now(); // set to current date to account for potential downtime
-    game.rules = obj.rules;
+    game.lastChange = Date.now();
+    game.rules = {
+      ...client.ruleset,
+      ...(obj.rules || {}),
+    };
     game.timeStarted = obj.timeStarted || (obj.started ? Date.now() : null);
     game.drawn = obj.drawn || 0;
     game.transcript = obj.transcript || [];
-
-    for (const id of Object.keys(game.players)) {
-      game.client.wsEvent('gameStarted', {
-        userId: id,
-        chanId: game.channel.id,
-        channelName: game.channel.name,
-      });
-    }
 
     return game;
   }
 
   serialize() {
-    let obj = {
+    const obj = {
       channel: this.channel.id,
       players: {},
       queue: this.queue.map(p => p.id),
@@ -89,18 +115,16 @@ module.exports = class Game {
 
   serializeRule(key) {
     key = key.toUpperCase();
-    let rule = this.client.rules[key];
+    const rule = this.client.rules[key];
     if (!rule) {return 'There is no rule with that key.';}
     return `**${rule.name}**\nKey: ${key}\nType: ${rule.type}\nValue: ${this.rules[key]}\n\n${rule.desc}`;
   }
 
   serializeRules() {
-    let len = Object.keys(this.rules).reduce((acc, cur) => {
+    const len = Object.keys(this.rules).reduce((acc, cur) => {
       return cur.length > acc ? cur.length : acc;
     }, 0);
-    let f = (_, key, value) => {
-      return `${key.padEnd(len, ' ')} = ${value}\n`;
-    };
+    const f = (_, key, value) => `${key.padEnd(len, ' ')} = ${value}\n`;
     let out = '```ini\n';
     for (const key of this.client.ruleKeys) {
       if (this.client.rules[key].wip) {continue;}
@@ -111,22 +135,32 @@ module.exports = class Game {
   }
 
   setRule(words) {
-    if (words.length % 2 === 1) {return 'Provided a key without a value';};
-    let rules = JSON.parse(JSON.stringify(this.rules));
+    if (words.length % 2 === 1) {return 'Provided a key without a value';}
+    const rules = JSON.parse(JSON.stringify(this.rules));
     for (let i = 0; i < words.length; i += 2) {
-      let key = words[i], value = words[i + 1];
+      let key = words[i];
+      let value = words[i + 1];
       key = key.toUpperCase();
-      let rule = this.client.rules[key];
+      const rule = this.client.rules[key];
       if (!rule) {return 'invalid key';}
 
       switch (rule.type) {
+      case 'ruleset': {
+        const resolved = resolveRulesetId(value);
+        if (!resolved) {
+          return `${key}: Unknown ruleset \`${value}\`. Run \`${this.client.prefix} rulesets\` to view valid rulesets.`;
+        }
+        value = resolved;
+        break;
+      }
       case 'boolean':
         try {
           value = JSON.parse(value);
         } catch (err) { /* NO-OP */ }
         finally {
-          if (typeof value !== 'boolean')
-          {return `${key}: Expected a boolean value, but received a ${typeof value}`;}
+          if (typeof value !== 'boolean') {
+            return `${key}: Expected a boolean value, but received a ${typeof value}`;
+          }
         }
         break;
       case 'integer':
@@ -134,12 +168,15 @@ module.exports = class Game {
           value = Number(value);
         } catch (err) { /* NO-OP */ }
         finally {
-          if (typeof value !== 'number')
-          {return `${key}: Expected a number value, but received a ${typeof value}`;}
-          if (typeof rule.min === 'number' && value < rule.min)
-          {return `${key}: Expected a value greater than or equal to ${rule.min}, but received ${value}`;}
-          if (typeof rule.max === 'number' && value > rule.max)
-          {return `${key}: Expected a value less than or equal to ${rule.max}, but received ${value}`;}
+          if (typeof value !== 'number' || Number.isNaN(value)) {
+            return `${key}: Expected a number value, but received a ${typeof value}`;
+          }
+          if (typeof rule.min === 'number' && value < rule.min) {
+            return `${key}: Expected a value greater than or equal to ${rule.min}, but received ${value}`;
+          }
+          if (typeof rule.max === 'number' && value > rule.max) {
+            return `${key}: Expected a value less than or equal to ${rule.max}, but received ${value}`;
+          }
         }
         break;
       }
@@ -160,22 +197,28 @@ module.exports = class Game {
   async next() {
     this.queue.push(this.queue.shift());
     this.queue = this.queue.filter(p => !p.finished);
-    this.player.sendHand(true);
+    if (this.player) {
+      this.player.sendHand(true);
+    }
     this.lastChange = Date.now();
   }
 
   async send(content) {
+    if (content && typeof content === 'object' && content.files) {
+      const { files, ...rest } = content;
+      return await this.client.createMessage(this.channel.id, rest, files);
+    }
     await this.client.createMessage(this.channel.id, content);
   }
 
   addPlayer(member) {
     this.lastChange = Date.now();
     if (!this.players[member.id]) {
-      let player = this.players[member.id] = new Player(member, this);
+      const player = this.players[member.id] = new Player(member, this);
       this.queue.push(player);
       return player;
     }
-    else {return null;}
+    return null;
   }
 
   async notifyPlayer(player, cards = player.hand) {
@@ -183,23 +226,25 @@ module.exports = class Game {
       await player.send('You were dealt the following card(s):\n' + cards.map(c => `**${c}**`).join(' | '));
     } catch (err) {
       await this.send(`Hey <@${player.id}>, I can't DM you! Please make sure your DMs are enabled, `
-        + 'and run \`uno hand\` to see your cards.');
+        + `and run \`${this.client.prefix} hand\` to see your cards.`);
     }
   }
 
   embed(desc) {
-    return {
-      embeds: [{
-        description: desc,
-        thumbnail: { url: this.flipped.URL, },
-        color: this.flipped.colorCode,
-        footer: {
-          text: `Decks: ${this.rules.DECKS} (${this.rules.DECKS * 108} cards) | `
-                + `Remaining: ${this.deck.length} | Discarded: ${this.discard.length}`,
-          icon_url: 'https://raw.githubusercontent.com/Ratismal/UNO/master/cards/logo.png',
-        },
-        timestamp: moment(this.timeStarted),
-      }],
+    const flipped = this.flipped;
+    const deckSize = getDeckSize(this.ruleset);
+    const embedObj = {
+      description: desc,
+      color: flipped ? flipped.colorCode : 0x2c2f33,
+      footer: {
+        text: `Ruleset: ${this.ruleset.name} | Decks: ${this.rules.DECKS} (${this.rules.DECKS * deckSize} cards) | `
+          + `Remaining: ${this.deck.length} | Discarded: ${this.discard.length}`,
+      },
+      timestamp: moment(this.timeStarted),
+    };
+
+    const payload = {
+      embeds: [embedObj],
       components: [
         {
           type: 1,
@@ -214,15 +259,25 @@ module.exports = class Game {
         }
       ],
     };
+
+    if (flipped && fs.existsSync(flipped.assetPath)) {
+      embedObj.thumbnail = { url: `attachment://${flipped.filename}`, };
+      payload.files = [{
+        name: flipped.filename,
+        file: fs.readFileSync(flipped.assetPath),
+      }];
+    }
+
+    return payload;
   }
 
   scoreboard() {
     let out = 'The game is now over. Thanks for playing! Here is the scoreboard:\n';
     for (let i = 0; i < this.finished.length; i++) {
-      let user = this.finished[i].member.user;
+      const user = this.finished[i].member.user;
       out += `${i + 1}. **${user.username}#${user.discriminator}**\n`;
     }
-    let diff = moment.duration(moment() - this.timeStarted);
+    const diff = moment.duration(moment() - this.timeStarted);
     let d = [];
     if (diff.days() > 0) {d.push(`${diff.days()} day${diff.days() === 1 ? '' : 's'}`);}
     if (diff.hours() > 0) {d.push(`${diff.hours()} hour${diff.hours() === 1 ? '' : 's'}`);}
@@ -236,11 +291,11 @@ module.exports = class Game {
     out += `\nThis game lasted **${d}**, and **${this.drawn}** cards were drawn!`;
 
     if (this.rules.OUTPUT_SCORE) {
-      let finished = this.finished;
-      let dropped = this.dropped;
-      let channel = this.channel;
+      const finished = this.finished;
+      const dropped = this.dropped;
+      const channel = this.channel;
       setTimeout(async() => {
-        let file = {
+        const file = {
           finished: finished.map(p => p.outputFormat()),
           quit: dropped.map(p => p.outputFormat()),
         };
@@ -252,33 +307,17 @@ module.exports = class Game {
       }, 1000);
     }
 
-    for (const id of Object.keys(this.players)) {
-      this.client.wsEvent('gameFinished', {
-        userId: id,
-        chanId: this.channel.id,
-        channelName: this.channel.name,
-      });
-    }
-
     return out;
   }
 
-  // log() {
-  //   // NO-OP
-  // }
-  log(type, player, _context = {}) {
-    // if (this.rules.TRANSCRIPT) {
-    //   this.transcript.push({
-    //     type: type.toUpperCase(),
-    //     player: player || 'SYSTEM',
-    //     ...context,
-    //   });
-    // }
+  log(_type, _player, _context = {}) {
+    // NO-OP
   }
 
   async start() {
     this.log('start', null, {
       players: this.queue.map(p => p.id),
+      ruleset: this.ruleset.id,
     });
     this.generateDeck();
 
@@ -286,18 +325,10 @@ module.exports = class Game {
     await this.dealAll(this.rules.INITIAL_CARDS);
     this.started = true;
     this.timeStarted = Date.now();
-
-    for (const id of Object.keys(this.players)) {
-      this.client.wsEvent('gameStarted', {
-        userId: id,
-        chanId: this.channel.id,
-        channelName: this.channel.name,
-      });
-    }
   }
 
   async dealAll(number, players = this.queue) {
-    let cards = {};
+    const cards = {};
     for (let i = 0; i < number; i++) {
       let br = false;
       for (const player of players) {
@@ -305,7 +336,7 @@ module.exports = class Game {
           if (this.discard.length <= 1) { br = true; break; }
           this.shuffleDeck();
         }
-        let c = this.deck.pop();
+        const c = this.deck.pop();
         if (!c) { br = true; break; }
         if (!cards[player.id]) {cards[player.id] = [];}
         cards[player.id].push(c.toString());
@@ -316,8 +347,7 @@ module.exports = class Game {
     }
     for (const player of players) {
       player.cardsChanged();
-      player.called = false;
-      if (cards[player.id].length > 0) {
+      if (cards[player.id] && cards[player.id].length > 0) {
         await this.notifyPlayer(player, cards[player.id]);
         this.log('draw', player.id, {
           count: cards[player.id].length,
@@ -328,19 +358,19 @@ module.exports = class Game {
   }
 
   async deal(player, number) {
-    let cards = [];
+    const cards = [];
     for (let i = 0; i < number; i++) {
       if (this.deck.length === 0) {
         if (this.discard.length <= 1) {break;}
         this.shuffleDeck();
       }
-      let c = this.deck.pop();
+      const c = this.deck.pop();
+      if (!c) {break;}
       cards.push(c);
       player.hand.push(c);
       this.drawn++;
     }
     player.cardsChanged();
-    player.called = false;
     if (cards.length > 0) {
       await this.notifyPlayer(player, cards.map(c => c.toString()));
       this.log('draw', player.id, {
@@ -352,22 +382,19 @@ module.exports = class Game {
   }
 
   generateDeck() {
+    this.deck = [];
+    const ruleset = this.ruleset;
+
     for (let d = 0; d < this.rules.DECKS; d++) {
-      for (const color of ['R', 'Y', 'G', 'B']) {
-        this.deck.push(new Card('0', color));
-        for (let i = 1; i < 10; i++)
-        {for (let ii = 0; ii < 2; ii++)
-        {this.deck.push(new Card(i.toString(), color));}}
-        for (let i = 0; i < 2; i++)
-        {this.deck.push(new Card('SKIP', color));}
-        for (let i = 0; i < 2; i++)
-        {this.deck.push(new Card('REVERSE', color));}
-        for (let i = 0; i < 2; i++)
-        {this.deck.push(new Card('+2', color));}
+      for (const suit of Card.SUITS) {
+        for (const rank of Card.RANKS) {
+          this.deck.push(new Card(rank, suit, this.isWildRank(rank)));
+        }
       }
-      for (let i = 0; i < 4; i++) {
-        this.deck.push(new Card('WILD'));
-        this.deck.push(new Card('WILD+4'));
+      if (ruleset.useJokers) {
+        for (let j = 0; j < ruleset.jokerCount; j++) {
+          this.deck.push(new Card('JOKER', null, true));
+        }
       }
     }
 
@@ -375,21 +402,24 @@ module.exports = class Game {
   }
 
   shuffleDeck() {
-    let top = this.discard.pop();
-    var j, x, i, a = [].concat(this.deck, this.discard);
+    const top = this.discard.pop();
+    const a = [].concat(this.deck, this.discard);
     this.discard = [];
-    if (a.length > 0)
-    {for (i = a.length - 1; i > 0; i--) {
-      j = Math.floor(Math.random() * (i + 1));
-      x = a[i];
-      a[i] = a[j];
-      a[j] = x;
-    }}
+    if (a.length > 0) {
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const x = a[i];
+        a[i] = a[j];
+        a[j] = x;
+      }
+    }
     this.deck = a;
-    for (const card of this.deck.filter(c => c.wild))
-    {card.color = undefined;}
-    if (top)
-    {this.discard.push(top);}
+    for (const card of this.deck) {
+      card.activeSuit = null;
+    }
+    if (top) {
+      this.discard.push(top);
+    }
     this.send('*Thfwwp!* The deck has been shuffled.');
     this.log('shuffle', null, { total: this.deck.length, });
   }

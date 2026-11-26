@@ -10,7 +10,7 @@ module.exports = class BaseCommand {
     return this.client.games;
   }
 
-  execute(msg) {
+  execute(_msg) {
 
   }
-}
+};

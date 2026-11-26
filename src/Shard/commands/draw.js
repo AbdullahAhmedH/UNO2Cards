@@ -8,33 +8,37 @@ module.exports = class DrawCommand extends BaseCommand {
   }
 
   async execute(msg) {
-    let game = this.games[msg.channel.id];
-    if (game) {
-      if (!game.started) {return "Sorry, but the game hasn't been started yet!";}
+    const game = this.games[msg.channel.id];
+    const prefix = this.client.prefix;
+    if (!game) {
+      return `Sorry, but a game hasn't been created yet! Do \`${prefix} join\` to create one.`;
+    }
+    if (!game.started) {
+      return "Sorry, but the game hasn't been started yet!";
+    }
+    if (game.player.id !== msg.author.id) {
+      return `It's not your turn yet! It's currently ${game.player.member.user.username}'s turn.`;
+    }
 
-      if (game.player.id !== msg.author.id) {return `It's not your turn yet! It's currently ${game.player.member.user.username}'s turn.`;}
-
-      if (game.rules.MUST_PLAY === true) {
-        for (const card of game.player.hand) {
-          if (!game.flipped.color || card.wild || card.id === game.flipped.id
-            || card.color === game.flipped.color) {
-            return 'Sorry, you have to play a card if you\'re able!';
-          }
+    if (game.rules.MUST_PLAY === true) {
+      for (const card of game.player.hand) {
+        if (game.canPlay(card)) {
+          return 'Sorry, you have to play a card if you\'re able!';
         }
       }
+    }
 
-      let [card] = await game.deal(game.player, 1);
-      if (game.rules.DRAW_AUTOPLAY === true
-        && (!game.flipped.color || card.wild || card.id === game.flipped.id || card.color === game.flipped.color)) {
-        return await this.client.getCommand('play').execute(msg, card.toString().split(' '), '', true);
-      }
-      let player = game.player;
-      await game.next();
-      return game.embed(`${player.member.user.username} picked up a card.
+    const [card] = await game.deal(game.player, 1);
+    if (card && game.rules.DRAW_AUTOPLAY === true && game.canPlay(card)) {
+      return await this.client.getCommand('play').execute(msg, [card.shortName], '', true);
+    }
 
-A **${game.flipped}** was played last.
+    const player = game.player;
+    await game.next();
+    return game.embed(`${player.member.user.username} ${card ? 'picked up a card' : 'could not pick up a card (deck is empty)'}.
+
+A **${game.flipped.toString(true)}** was played last.
 
 It is now ${game.player.member.user.username}'s turn!`);
-    } else {return "Sorry, but a game hasn't been created yet! Do `uno join` to create one.";}
   }
 };

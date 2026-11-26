@@ -1,6 +1,14 @@
+const { defaultRulesetId, } = require('./rulesets');
+
 module.exports = {};
 
 module.exports.rules = {
+  RULESET: {
+    desc: 'The playing-card ruleset to use (determines special card effects and whether Jokers are included).',
+    value: defaultRulesetId,
+    name: 'Ruleset',
+    type: 'ruleset',
+  },
   DECKS: {
     desc: 'The number of decks to use.',
     value: 1,
@@ -18,7 +26,7 @@ module.exports.rules = {
     max: 5000,
   },
   DRAW_SKIP: {
-    desc: 'Whether pickup cards (+2, +4) should also skip the next person\'s turn.',
+    desc: 'Whether draw cards (e.g. Draw 2, Wild Draw 4) should also skip the next person\'s turn.',
     value: true,
     name: 'Draws Skip',
     type: 'boolean',
@@ -35,28 +43,8 @@ module.exports.rules = {
     name: 'Must Play',
     type: 'boolean',
   },
-  CALLOUTS: {
-    desc: 'Gives the ability to call someone out for not saying uno!',
-    value: true,
-    name: 'Callouts',
-    type: 'boolean',
-  },
-  CALLOUT_PENALTY: {
-    desc: 'The number of cards to give someone when called out.',
-    value: 2,
-    name: 'Callout Penalty',
-    type: 'integer',
-    max: 1000,
-  },
-  FALSE_CALLOUT_PENALTY: {
-    desc: 'The number of cards to give someone for falsely calling someone out.',
-    value: 2,
-    name: 'False Callout Penalty',
-    type: 'integer',
-    max: 1000,
-  },
   DRAW_AUTOPLAY: {
-    desc: 'Automatically plays a card after drawing, if possible. If a wild card is drawn, will give a prompt for color.',
+    desc: 'Automatically plays a card after drawing, if possible. If a wild card is drawn, will give a prompt for suit.',
     value: false,
     name: 'Automatically Play After Draw',
     type: 'boolean',
@@ -84,4 +72,3 @@ module.exports.rules = {
 };
 
 module.exports.ruleKeys = Object.keys(module.exports.rules);
-// module.exports.ruleKeys.sort();

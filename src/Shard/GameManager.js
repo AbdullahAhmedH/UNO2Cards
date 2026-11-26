@@ -83,13 +83,15 @@ module.exports = class GameManager {
       this.deleteGame(game.channel.id);
       return out;
     }
-    if (game.started && game.player.member.id === user.id) {
-      game.next();
-      out = game.embed(`${out}A **${game.flipped}** was played last. \n\nIt is now ${game.player.member.user.username}'s turn!`);
+    if (game.started && game.player && game.player.member.id === user.id) {
+      await game.next();
+      out = game.embed(
+        `${out}A **${game.flipped.toString(true)}** was played last.\n\nIt is now ${game.player.member.user.username}'s turn!`
+      );
     }
     delete game.players[user.id];
     game.queue = game.queue.filter(p => p.id !== user.id);
-    if (!game.started, game.queue.length === 0) {
+    if (!game.started && game.queue.length === 0) {
       out = 'The game has been cancelled.';
       this.deleteGame(game.channel.id);
     }

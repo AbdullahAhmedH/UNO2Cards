@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests",
+    "lint": "eslint src/rules.js src/rulesets src/Structures src/Shard tests",
     "sequelize": "\"node_modules/.bin/sequelize\""
   },
   "author": "",
@@ -13,17 +14,11 @@
     "@projectdysnomia/dysnomia": "^0.1.2",
     "cat-loggr": "^1.2.2",
     "catflake": "^1.0.0",
-    "eventemitter3": "^3.1.0",
-    "jsonwebtoken": "^8.3.0",
-    "koa": "^2.5.3",
-    "koa-router": "^7.4.0",
-    "koa-static": "^5.0.0",
-    "koa-websocket": "^5.0.1",
+    "eventemitter3": "^5.0.0",
     "moment": "^2.22.2",
     "pg": "^8.7.1",
     "sequelize": "^4.41.2",
     "sequelize-cli": "^5.3.0",
-    "snekfetch": "^4.0.4",
     "sqlite3": "^5.0.2"
   },
   "devDependencies": {

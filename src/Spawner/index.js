@@ -170,10 +170,6 @@ module.exports = class Spawner extends EventEmitter {
       shard.emit('shardReady', data.message);
       break;
     }
-    case 'emitToWebsocket': {
-      this.client.frontend.emitToWebsocket(data.code, data.data);
-      break;
-    }
     case 'restart': {
       if (data.kill) {
         await this.awaitBroadcast('restart');

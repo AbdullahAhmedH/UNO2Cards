@@ -1,24 +1,64 @@
 const Card = require('./Card');
 
+const SUIT_ALIASES = {
+  s: 'S',
+  spade: 'S',
+  spades: 'S',
+  '♠': 'S',
+  '♠️': 'S',
+  h: 'H',
+  heart: 'H',
+  hearts: 'H',
+  '♥': 'H',
+  '♥️': 'H',
+  d: 'D',
+  diamond: 'D',
+  diamonds: 'D',
+  '♦': 'D',
+  '♦️': 'D',
+  c: 'C',
+  club: 'C',
+  clubs: 'C',
+  '♣': 'C',
+  '♣️': 'C',
+};
+
+const RANK_ALIASES = {
+  a: 'A',
+  ace: 'A',
+  '1': 'A',
+  '2': '2',
+  '3': '3',
+  '4': '4',
+  '5': '5',
+  '6': '6',
+  '7': '7',
+  '8': '8',
+  '9': '9',
+  '10': '10',
+  j: 'J',
+  jack: 'J',
+  q: 'Q',
+  queen: 'Q',
+  k: 'K',
+  king: 'K',
+  joker: 'JOKER',
+  jok: 'JOKER',
+  jk: 'JOKER',
+};
+
 module.exports = class Player {
   constructor(member, game) {
     this.member = member;
     this.game = game;
     this.id = member.id;
     this.hand = [];
-    this.called = false;
     this.finished = false;
     this.cardsPlayed = 0;
   }
 
   cardsChanged() {
     this.sortHand();
-    this.game.client.wsEvent('cards', {
-      userId: this.id,
-      channelId: this.game.channel.id,
-      hand: this.hand,
-    });
-    // this.emit('cardsChanged', this.hand);
   }
 
   static async deserialize(obj, game) {
@@ -26,9 +66,8 @@ module.exports = class Player {
     if (!member) {
       member = await game.channel.guild.getRESTMember(obj.id);
     }
-    let player = new Player(member, game);
-    player.called = obj.called;
-    player.finished = obj.finished;
+    const player = new Player(member, game);
+    player.finished = Boolean(obj.finished);
     player.hand = obj.hand.map(c => Card.deserialize(c));
     player.cardsPlayed = obj.cardsPlayed || 0;
 
@@ -38,46 +77,34 @@ module.exports = class Player {
   }
 
   serialize() {
-    let obj = {
+    return {
       id: this.id,
       hand: this.hand.map(c => c.serialize()),
-      called: this.called,
       finished: this.finished,
       cardsPlayed: this.cardsPlayed,
     };
-
-    return obj;
   }
 
   sortHand() {
-    this.hand.sort((a, b) => {
-      return a.value > b.value;
-    });
+    this.hand.sort((a, b) => a.value - b.value);
   }
 
-  parseColor(color) {
-    switch ((color || '').toLowerCase()) {
-    case 'red':
-    case 'r':
-      color = 'R';
-      break;
-    case 'yellow':
-    case 'y':
-      color = 'Y';
-      break;
-    case 'green':
-    case 'g':
-      color = 'G';
-      break;
-    case 'blue':
-    case 'b':
-      color = 'B';
-      break;
-    default:
-      color = '';
-      break;
-    }
-    return color;
+  static parseSuit(suit) {
+    if (!suit) {return '';}
+    return SUIT_ALIASES[suit.toString().trim().toLowerCase()] || '';
+  }
+
+  static parseRank(rank) {
+    if (!rank) {return '';}
+    return RANK_ALIASES[rank.toString().trim().toLowerCase()] || '';
+  }
+
+  parseSuit(suit) {
+    return Player.parseSuit(suit);
+  }
+
+  parseRank(rank) {
+    return Player.parseRank(rank);
   }
 
   outputFormat() {
@@ -89,77 +116,147 @@ module.exports = class Player {
     };
   }
 
-  async getCard(words) {
-    let color, id;
-    if (words.length === 1) {
-      let f = words[0][0].toLowerCase();
-      let _c = this.parseColor(f);
-      if (_c) {
-        color = _c;
-        id = words[0].substring(1);
-      } else
-      {id = words[0];}
-    } else {
-      color = words[0];
-      id = words[1];
+  _splitCompactToken(token) {
+    const cleaned = token.replace(/\uFE0F/g, '').trim();
+    if (!cleaned) {return null;}
+
+    const firstSuit = this.parseSuit(cleaned[0]);
+    if (firstSuit && cleaned.length > 1) {
+      const rank = this.parseRank(cleaned.substring(1));
+      if (rank) {return { suit: firstSuit, rank, };}
     }
-    if (!id) {
-      await this.game.send('Something went wrong. Did you provide a proper card?');
+
+    const lastSuit = this.parseSuit(cleaned[cleaned.length - 1]);
+    if (lastSuit && cleaned.length > 1) {
+      const rank = this.parseRank(cleaned.substring(0, cleaned.length - 1));
+      if (rank) {return { suit: lastSuit, rank, };}
+    }
+
+    return null;
+  }
+
+  async _promptForSuit(card) {
+    let chosenSuit = '';
+    let first = true;
+    while (!chosenSuit) {
+      const msg = await this.game.client.awaitQuery(
+        this.game.channel.id,
+        this.id,
+        first
+          ? `You played a **wild card** (**${card}**)! In your next message, say the suit you want it to be (`
+            + '**spades**, **hearts**, **diamonds**, or **clubs**).'
+          : 'Say just the suit for your **wild card**. One of: **spades**, **hearts**, **diamonds**, or **clubs**.'
+      );
+      chosenSuit = this.parseSuit(msg.content);
+      first = false;
+    }
+    return chosenSuit;
+  }
+
+  async getCard(words) {
+    const prefix = this.game.client.prefix;
+    const filtered = (words || [])
+      .map(w => w.trim())
+      .filter(w => w && w.toLowerCase() !== 'of');
+
+    if (filtered.length === 0) {
+      await this.game.send(`Please specify a card to play! Example: \`${prefix} play spades ace\` or \`${prefix} play as\`.`);
       return null;
     }
-    let wild = ['WILD', 'WILD+4'];
-    let alias = {
-      'W': 'WILD',
-      'W+4': 'WILD+4',
-      'REV': 'REVERSE',
-      'R': 'REVERSE',
-      'NOU': 'REVERSE',
-      'S': 'SKIP',
-    };
 
-    let _color = this.parseColor(color);
-    if (!_color) {
-      if (!color && (wild.includes(id.toUpperCase()) || alias[id.toUpperCase()])) {
-        let first = true;
-        while (!_color) {
-          let msg = await this.game.client.awaitQuery(this.game.channel.id, this.id, first
-            ? 'You played a **wild card**! In your next message, say just the color you want the **wild card** to be.'
-            : 'Say just the color for your **wild card**. One of: red, yellow, green, or blue.');
-          _color = this.parseColor(msg.content);
-          first = false;
-        }
+    let suit = '';
+    let rank = '';
+    let chosenWildSuit = '';
+
+    const compact = this._splitCompactToken(filtered[0]);
+    if (compact) {
+      suit = compact.suit;
+      rank = compact.rank;
+      if (filtered[1]) {
+        chosenWildSuit = this.parseSuit(filtered[1]);
+      }
+    } else if (filtered.length === 1) {
+      const maybeRank = this.parseRank(filtered[0]);
+      if (maybeRank) {
+        rank = maybeRank;
       } else {
-        let temp = color;
-        color = id;
-        id = temp;
-        _color = this.parseColor(color);
-        if (!_color) {
-          this.game.send('You have to specify a valid color! Colors are **red**, **yellow**, **green**, and **blue**.'
-            + '\n`uno play <color> <value>`');
-          return null;
-        }
+        await this.game.send(
+          `Invalid card! Example: \`${prefix} play hearts 7\` or \`${prefix} play h7\`.`
+        );
+        return null;
+      }
+    } else {
+      const s0 = this.parseSuit(filtered[0]);
+      const r1 = this.parseRank(filtered[1]);
+      const r0 = this.parseRank(filtered[0]);
+      const s1 = this.parseSuit(filtered[1]);
+
+      if (s0 && r1) {
+        suit = s0;
+        rank = r1;
+      } else if (r0 && s1) {
+        rank = r0;
+        suit = s1;
+      } else if (r0 === 'JOKER') {
+        rank = 'JOKER';
+        chosenWildSuit = s1;
+      } else if (r1 === 'JOKER') {
+        rank = 'JOKER';
+        chosenWildSuit = s0;
+      } else {
+        await this.game.send(
+          'You have to specify a valid suit and rank! Suits are **spades**, **hearts**, **diamonds**, and **clubs**.'
+          + `\nExample: \`${prefix} play hearts 7\` or \`${prefix} play h7\``
+        );
+        return null;
+      }
+
+      if (filtered[2] && !chosenWildSuit) {
+        chosenWildSuit = this.parseSuit(filtered[2]);
       }
     }
-    color = _color;
-    console.log('Getting card:', color, id);
-    if (alias[id.toUpperCase()]) {id = alias[id.toUpperCase()];}
-    if (['WILD', 'WILD+4'].includes(id.toUpperCase())) {
-      let card = this.hand.find(c => c.id === id.toUpperCase());
-      if (!card) {return undefined;}
-      card.color = color;
-      return card;
+
+    let card;
+    if (rank === 'JOKER') {
+      card = this.hand.find(c => c.id === 'JOKER');
+      if (!chosenWildSuit && suit) {
+        chosenWildSuit = suit;
+      }
+    } else if (suit) {
+      card = this.hand.find(c => c.id === rank && c.suit === suit);
     } else {
-      return this.hand.find(c => c.id === id.toUpperCase() && c.color === color);
+      const matches = this.hand.filter(c => c.id === rank);
+      if (matches.length === 1) {
+        card = matches[0];
+      } else if (matches.length > 1) {
+        await this.game.send(
+          `You have multiple **${rank}** cards (${matches.map(c => c.toString()).join(', ')}). `
+          + `Please include the suit, e.g. \`${prefix} play ${matches[0].shortName}\`.`
+        );
+        return null;
+      } else {
+        return undefined;
+      }
     }
+
+    if (!card) {return undefined;}
+
+    if (this.game.isWildCard(card)) {
+      card.activeSuit = chosenWildSuit || await this._promptForSuit(card);
+    } else {
+      card.activeSuit = null;
+    }
+
+    return card;
   }
 
   async send(content) {
     try {
-      let chan = await this.member.user.getDMChannel();
+      const chan = await this.member.user.getDMChannel();
       await chan.createMessage(content);
     } catch (err) {
       await this.game.send(`Hey <@${this.id}>, I can't DM you! `
-        + 'Please make sure your DMs are enabled, and run `uno hand` to see your cards.');
+        + `Please make sure your DMs are enabled, and run \`${this.game.client.prefix} hand\` to see your cards.`);
     }
   }
 
@@ -167,9 +264,9 @@ module.exports = class Player {
     this.sortHand();
 
     return (turn ? "It's your turn! " : '')
-            + 'Here is your hand:\n\n'
-            + this.hand.map(h => `**${h}**`).join(' | ')
-            + `\n\nYou currently have ${this.hand.length} card(s).`;
+      + 'Here is your hand:\n\n'
+      + this.hand.map(h => `**${h}** (\`${h.shortName}\`)`).join(' | ')
+      + `\n\nYou currently have ${this.hand.length} card(s).`;
   }
 
   async sendHand(turn) {
